@@ -939,6 +939,12 @@ function renderRouteMap() {
 let PUNCT = null;
 function renderPunctuality() {
   const sumEl = $("#punctSummary"), chartEl = $("#punctChart"), legEl = $("#punctLegend");
+  if (LAZY.punct.state !== "done") {
+    sumEl.replaceChildren(); legEl.replaceChildren();
+    chartEl.textContent = LAZY.punct.state === "error" ? "Kunne ikke indlæse punktlighedsdata." : "Indlæser punktlighedsdata …";
+    chartEl.classList.add("empty-note");
+    return;
+  }
   if (!PUNCT || !PUNCT.days_covered || !PUNCT.days_covered.length) {
     sumEl.replaceChildren();
     legEl.replaceChildren();
@@ -1031,7 +1037,13 @@ function tickCountdowns() {
     if (el.classList.contains("cd-dep")) el.closest(".cd")?.classList.toggle("soon", t - now < 10 * 60000 && t - now > 0);
   });
   const ns = $("#nextScrape");
-  if (ns) ns.textContent = `næste måling om ca. ${fmtCountdown(nextScrapeUtc() - now)}`;
+  if (ns && DATA) {
+    /* GitHub springer ofte planlagte kørsler over — vis hellere hvor gammel seneste måling er. */
+    const age = now - new Date(DATA.generated_utc).getTime();
+    ns.textContent = age > 3 * 36e5
+      ? `seneste måling for ${fmtCountdown(age).replace(/ \d+ m$/, "")} siden`
+      : `næste måling om ca. ${fmtCountdown(nextScrapeUtc() - now)}`;
+  }
 }
 setInterval(tickCountdowns, 1000);
 /* færgeposition glider hvert 5. sekund; fuld genopbygning hvert 30. sekund */
@@ -1356,7 +1368,22 @@ function renderCancels() {
     }
     row.append(w, c, lead); rows.push(row);
   }
-  el.replaceChildren(...rows);
+  /* Lang liste: vis de nyeste datoer først og fold resten ind bag en knap. */
+  const CAP = 12;
+  const head = rows.slice(0, urgent.slice(0, 10).length);
+  const rest = rows.slice(head.length).reverse();
+  const all = [...head, ...rest];
+  if (all.length <= CAP || el.dataset.expanded === "1") {
+    el.replaceChildren(...all);
+    if (all.length > CAP) el.append(moreBtn("Vis færre", () => { el.dataset.expanded = "0"; renderCancels(); }));
+  } else {
+    el.replaceChildren(...all.slice(0, CAP),
+      moreBtn(`Vis alle ${all.length} linjer`, () => { el.dataset.expanded = "1"; renderCancels(); }));
+  }
+}
+function moreBtn(label, fn) {
+  const b = document.createElement("button"); b.type = "button"; b.className = "chip";
+  b.style.marginTop = "10px"; b.textContent = label; b.onclick = fn; return b;
 }
 function renderSupply() {
   const el = $("#supplyChart");
@@ -1574,7 +1601,13 @@ function renderFingerprint() {
 }
 function renderCurvePanel() {
   const sel = $("#curveSelect");
-  const deps = [...visible()].filter(d => DATA.curves[d.id]).sort((a, b) =>
+  if (!CURVES) {
+    sel.replaceChildren(); sel.hidden = true;
+    $("#curveChart").textContent = LAZY.curves.state === "error" ? "Kunne ikke indlæse bookingkurver." : "Indlæser bookingkurver …";
+    return;
+  }
+  sel.hidden = false;
+  const deps = [...visible()].filter(d => CURVES[d.id]).sort((a, b) =>
     (a.final_avail_cars - b.final_avail_cars) || a.depart.localeCompare(b.depart)).slice(0, 250);
   sel.replaceChildren(...deps.map(d => {
     const o = document.createElement("option"); o.value = d.id;
@@ -1587,7 +1620,7 @@ function renderCurvePanel() {
 }
 function renderCurve(depId) {
   const el = $("#curveChart");
-  const curve = DATA.curves[depId] || [];
+  const curve = (CURVES && CURVES[depId] || []).map(p => Array.isArray(p) ? { t: p[0] * 1000, cars: p[1], pax: p[2] } : p);
   const dep = DATA.departures.find(d => d.id === depId);
   if (!dep || !curve.length) { el.textContent = "Ingen målinger."; return; }
   const W = Math.min(560, el.clientWidth || 480), H = 200, mL = 34, mB = 26, mT = 12, mR = 64;
@@ -1637,6 +1670,7 @@ function renderCurve(depId) {
   svgEl.addEventListener("pointerleave", hideTT);
 }
 function renderTable() {
+  if (!$("#depTable").closest("details").open) return;
   const tbl = $("#depTable");
   const vis = [...visible()];
   const upcoming = vis.filter(d => !d.sailed).sort((a, b) => a.depart.localeCompare(b.depart));
@@ -1663,12 +1697,45 @@ function renderTable() {
   }
   tbl.replaceChildren(thead, tbody);
 }
-function render() {
+function renderTop() {
   _ferrySig = DATA ? ferrySignature() : "";
-  renderServiceBanner(); renderIslands(); renderRouteMap(); renderBoard(); renderFerries(); renderForward(); renderPunctuality();
+  renderServiceBanner(); renderIslands(); renderRouteMap(); renderBoard(); renderFerries();
+}
+function renderRest() {
+  renderForward(); renderPunctuality();
   renderAlerts(); renderCancels(); renderSupply(); renderHeat(); renderAggCurve();
   renderCurvePanel(); renderLead(); renderSlot(); renderHistory();
   renderFingerprint(); renderTable();
+}
+function render() { renderTop(); renderRest(); }
+
+/* ---------- adaptive loading ----------
+   Kernefilen (data.json) hentes straks. De tunge, sjældent sete dele — bookingkurver pr. afgang
+   (curves.json) og AIS-punktlighed (punctuality.json) — hentes først, når deres panel nærmer sig
+   skærmen. Ordrebogs-tabellen bygges først, når den foldes ud. */
+let CURVES = null;
+const LAZY = {
+  curves: { state: "idle", url: "curves.json", el: "#curveChart", done: j => { CURVES = j || {}; renderCurvePanel(); } },
+  punct:  { state: "idle", url: "punctuality.json", el: "#punctChart", done: j => { PUNCT = j; renderPunctuality(); } },
+};
+function lazyLoad(key) {
+  const L = LAZY[key];
+  if (L.state !== "idle") return;
+  L.state = "loading";
+  fetch(L.url).then(r => r.ok ? r.json() : null)
+    .then(j => { L.state = "done"; L.done(j); })
+    .catch(() => { L.state = "error"; L.done(null); });
+}
+function setupLazy() {
+  if (DATA.curves) { CURVES = DATA.curves; LAZY.curves.state = "done"; }  /* ældre data.json med indlejrede kurver */
+  const keys = Object.keys(LAZY).filter(k => LAZY[k].state === "idle");
+  if (!("IntersectionObserver" in window)) { keys.forEach(lazyLoad); return; }
+  const conn = navigator.connection || {};
+  const frugal = conn.saveData || /(^|-)2g$/.test(conn.effectiveType || "");
+  const io = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) { io.unobserve(e.target); lazyLoad(e.target.dataset.lazy); }
+  }, { rootMargin: frugal ? "100px" : "1200px" });
+  for (const k of keys) { const el = $(LAZY[k].el).closest(".panel"); el.dataset.lazy = k; io.observe(el); }
 }
 /* ---------- eksport (CSV + Excel) ---------- */
 const EXPORT_COLS = [
@@ -1779,19 +1846,20 @@ $("#xlsxBtn").onclick = () => {
   exportDone(rows.length, "Excel");
 };
 
-Promise.all([
-fetch("data.json").then(r => r.json()),
-  fetch("punctuality.json").then(r => r.ok ? r.json() : null).catch(() => null),
-]).then(([d, pj]) => {
-  DATA = d; PUNCT = pj;
+fetch("data.json").then(r => r.json()).then(d => {
+  DATA = d;
   const dot = document.createElement("span"); dot.className = "livedot";
   $("#meta").replaceChildren(dot, document.createTextNode(
     `Opdateret ${fmtDT(d.generated_utc)} · ${d.n_observations.toLocaleString("da-DK")} målinger`));
+  setupLazy();
   tickCountdowns();
-  render();
+  /* Første skærmbillede tegnes straks; resten i næste frame, så siden ikke fryser på langsomme telefoner. */
+  renderTop();
+  setTimeout(renderRest, 0);
   $("#rangeFilter").onchange = render;
+  $("#depTable").closest("details").addEventListener("toggle", renderTable);
   addEventListener("resize", () => { clearTimeout(render._t); render._t = setTimeout(render, 200); });
-}).catch(() => { $("#meta").textContent = "Kunne ikke indlæse data.json"; });
+}).catch(e => { console.error(e); $("#meta").textContent = "Kunne ikke indlæse data.json"; });
 </script>
 </body>
 </html>

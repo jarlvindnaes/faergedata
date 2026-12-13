@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Bygger docs/data.json ud fra alle observations-CSV'er.
+Bygger docs/data.json (kernedata) og docs/curves.json (bookingkurver) ud fra alle observations-CSV'er.
 
 For hver afgang bruges den SIDSTE observation før afgangstid som "endelig"
 tilstand (dvs. hvor mange pladser der stod ledige, da færgen sejlede).
@@ -249,8 +249,9 @@ def main():
         })
         # individuelle kurver beholdes for de seneste 30 dage + kommende afgange
         if depart_utc >= now - timedelta(days=30):
+            # kompakt: [unix-sekunder, ledige biler, ledige pax]
             curves[dep_id] = [
-                {"t": o["snapshot_utc"], "cars": o["available_cars"], "pax": o["available_pax"]}
+                [int(o["snapshot_dt"].timestamp()), o["available_cars"], o["available_pax"]]
                 for o in obs
             ]
 
@@ -308,14 +309,17 @@ def main():
         "route_names": ROUTE_NAMES,
         "departures": departures,
         "daily": daily_list,
-        "curves": curves,
         "agg_curves": agg_curves,
         "supply": supply,
     }
     out_path = ROOT / "docs" / "data.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
-    print(f"data.json: {len(departures)} afgange, {len(rows)} observationer.")
+    out_path.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    # Bookingkurver pr. afgang ligger i deres egen fil, som dashboardet først henter
+    # når INTRADAG-panelet vises (adaptive loading) — de fylder ellers næsten halvdelen.
+    (ROOT / "docs" / "curves.json").write_text(
+        json.dumps(curves, separators=(",", ":")), encoding="utf-8")
+    print(f"data.json: {len(departures)} afgange, {len(rows)} observationer. curves.json: {len(curves)} kurver.")
 
 
 if __name__ == "__main__":
