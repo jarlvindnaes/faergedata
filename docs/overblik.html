@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Færgedata Overblik – nøgletal for Femø, Askø og Fejø</title>
+<meta name="description" content="Et-sides overblik over belægning, udsolgte afgange, aflysninger og punktlighed på færgerne til Femø, Askø og Fejø — målt uafhængigt fra kommunens bookingsystem.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>⛴</text></svg>">
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-1: #fcfcfb; --page: #f9f9f7;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #898781;
+    --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,0.10);
+    --femo: #2a78d6; --asko: #eb6834; --fejo: #1baf7a;
+    --femo-wash: rgba(42,120,214,.10); --asko-wash: rgba(235,104,52,.10); --fejo-wash: rgba(27,175,122,.10);
+    --critical: #d03b3b; --warning: #fab219; --good-text: #006300;
+    --seq-100:#cde2fb; --seq-200:#9ec5f4; --seq-300:#6da7ec; --seq-400:#3987e5;
+    --seq-500:#256abf; --seq-600:#184f95;
+    --heat-0:#ffffff; --heat-1:#fcd9cc; --heat-2:#f5ad92; --heat-3:#e97f56;
+    --heat-4:#cc4d28; --heat-5:#a12f14; --heat-full:#7a1e0a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface-1: #1a1a19; --page: #0d0d0d;
+      --text-primary: #ffffff; --text-secondary: #c3c2b7; --text-muted: #898781;
+      --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+      --femo: #3987e5; --asko: #d95926; --fejo: #199e70;
+      --femo-wash: rgba(57,135,229,.14); --asko-wash: rgba(217,89,38,.14); --fejo-wash: rgba(25,158,112,.14);
+      --critical: #d03b3b; --good-text: #0ca30c;
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    color-scheme: dark;
+    --surface-1: #1a1a19; --page: #0d0d0d;
+    --text-primary: #ffffff; --text-secondary: #c3c2b7; --text-muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+    --femo: #3987e5; --asko: #d95926; --fejo: #199e70;
+    --femo-wash: rgba(57,135,229,.14); --asko-wash: rgba(217,89,38,.14); --fejo-wash: rgba(25,158,112,.14);
+    --critical: #d03b3b; --good-text: #0ca30c;
+  }
+  * { box-sizing: border-box; }
+  body.viz-root { margin: 0; background: var(--page); color: var(--text-primary);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; line-height: 1.45; }
+  .wrap { max-width: 1000px; margin: 0 auto; padding: 20px 16px 48px; }
+  .topbar { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; padding: 12px 0 10px; border-bottom: 1px solid var(--border); }
+  .topbar h1 { font-size: 20px; margin: 0; letter-spacing: 0.04em; }
+  .topbar a { font-size: 12px; color: var(--femo); align-self: center; }
+  .topbar .sp { margin-left: auto; }
+  button, select { background: var(--surface-1); color: var(--text-secondary); border: 1px solid var(--border);
+    border-radius: 8px; padding: 5px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+  .subtitle { color: var(--text-secondary); margin: 12px 0 4px; max-width: 85ch; }
+  .period { color: var(--text-muted); font-size: 12px; margin: 0 0 14px; }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
+  h2 { font-size: 12px; letter-spacing: 0.12em; color: var(--text-muted); margin: 26px 0 8px; font-weight: 600; }
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 760px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .kpi { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+  .kpi .lab { font-size: 10.5px; letter-spacing: 0.1em; color: var(--text-muted); text-transform: uppercase; }
+  .kpi .val { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0; }
+  .kpi .val.bad { color: var(--critical); }
+  .kpi .sub { font-size: 12px; color: var(--text-secondary); }
+  .panel { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 6px 14px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  th { font-size: 11px; color: var(--text-muted); font-weight: 600; vertical-align: bottom; white-space: normal; }
+  th:first-child, td:first-child, th.l, td.l { text-align: left; }
+  tr:last-child td { border-bottom: none; }
+  tr.tot td { font-weight: 700; border-top: 2px solid var(--axis); }
+  tr.grp td { border-top: 2px solid var(--axis); }
+  .note { color: var(--text-secondary); font-size: 12px; max-width: 95ch; margin: 8px 0 0; }
+  footer { margin-top: 26px; color: var(--text-muted); font-size: 11.5px; max-width: 95ch; }
+  footer a { color: inherit; }
+  @media print {
+    .viz-root { color-scheme: light !important; --surface-1: #fff !important; --page: #fff !important;
+      --text-primary: #000 !important; --text-secondary: #333 !important; --text-muted: #555 !important;
+      --grid: #ddd !important; --axis: #999 !important; --border: #bbb !important; }
+    .noprint { display: none !important; }
+    .wrap { max-width: none; padding: 0; }
+    body.viz-root { font-size: 11.5px; }
+    table { font-size: 10.5px; } th, td { padding: 4px 6px; }
+    .kpi .val { font-size: 20px; }
+    h2 { margin-top: 16px; break-after: avoid; }
+    .panel, .kpi { break-inside: avoid; }
+    @page { margin: 14mm; }
+  }
+</style>
+</head>
+<body class="viz-root">
+<div class="wrap">
+  <div class="topbar">
+    <h1>FÆRGEDATA · OVERBLIK</h1>
+    <a href="index.html" class="noprint sp">← Terminal (live)</a>
+    <a href="historik.html" class="noprint">Historik →</a>
+  </div>
+  <p class="subtitle">Nøgletal for færgerne Kragenæs–Femø, –Askø og –Fejø, målt uafhængigt og direkte fra
+  Lolland Færgefarts offentlige bookingsystem. Til borgere, presse og politikere.</p>
+  <p class="period" id="period">Indlæser …</p>
+  <div class="controls noprint">
+    <select id="island" aria-label="Vælg ø">
+      <option value="all">Alle øer</option><option value="411">Femø</option><option value="413">Askø</option><option value="414">Fejø</option>
+    </select>
+    <button id="printBtn" type="button">🖨 Print / gem som PDF</button>
+  </div>
+
+  <h2>NØGLETAL · HELE MÅLEPERIODEN</h2>
+  <div class="kpis" id="kpis"></div>
+
+  <h2>MÅNED FOR MÅNED</h2>
+  <div class="panel"><table id="monthTable"></table></div>
+
+  <h2>YDERTID OG WEEKEND · AFGANGENE DER ER I SPIL</h2>
+  <div class="panel"><table id="offpeakTable"></table></div>
+  <p class="note">Kernetid er hverdage kl. 07–18. Ydertid er hverdage før kl. 07 og fra kl. 18. "Udsolgt undervejs"
+  betyder, at bildækket var fuldt booket ved mindst én måling før afgang.</p>
+
+  <h2>PUNKTLIGHED · FAKTISK AFSEJLING (AIS)</h2>
+  <div class="panel"><table id="punctTable"></table></div>
+  <p class="note" id="punctNote"></p>
+
+  <footer>
+    <b>Metode.</b> Tallene er bookingenheder, ikke talte biler: en varevogn eller trailer fylder flere enheder, og
+    udeblivelser indgår ikke. Belægning er sidste måling før afgang, og bildækkets kapacitet er sat til det største
+    antal ledige pladser, der er observeret for færgen — begge dele gør procenterne til forsigtige skøn. Kun sejlede
+    afgange, der har været åbne for booking, tæller med. "Fjernet" er afgange, der var bookbare og forsvandt fra
+    bookingsystemet før afgangstid — det dækker både aflysninger og større omlægninger af sejlplanen; afgange, der aldrig
+    var åbne, og afgange genudgivet på samme tidspunkt er holdt ude. Punktlighed bygger på
+    Søfartsstyrelsens åbne AIS-arkiv. Alle rå målinger ligger tidsstemplet i
+    <a href="https://github.com/jarlvindnaes/faergedata">det offentlige repo</a> og kan efterprøves.
+    Datakilde: <a href="https://lolland-ferry.teambooking.dk/timetable">Lolland Færgefarts bookingsystem</a>.
+  </footer>
+</div>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const ISL = [{ id: 411, name: "Femø" }, { id: 413, name: "Askø" }, { id: 414, name: "Fejø" }];
+const nf = n => n.toLocaleString("da-DK");
+const pct = v => v === null || Number.isNaN(v) ? "–" : Math.round(v * 100) + " %";
+const dec = v => v === null || v === undefined ? "–" : String(v).replace(".", ",");
+const fmtD = s => new Date(s).toLocaleDateString("da-DK", { day: "numeric", month: "long", year: "numeric" });
+const occupancy = d => Math.max(0, Math.min(1, (d.car_capacity_est - d.final_avail_cars) / d.car_capacity_est));
+const paxOcc = d => d.max_pax ? Math.max(0, Math.min(1, 1 - d.final_avail_pax / d.max_pax)) : null;
+const countable = d => d.sailed && !d.cancelled && d.cancel_kind !== "replaced" && !d.never_open && d.car_capacity_est;
+function slotCat(d) {
+  const wd = new Date(d.depart).getDay(), h = Number(d.depart.slice(11, 13));
+  return (wd === 0 || wd === 6) ? "weekend" : (h < 7 || h >= 18) ? "ydertid" : "kernetid";
+}
+function depStats(list) {
+  const g = { n: 0, occ: 0, hi: 0, sold: 0, pax: 0, paxN: 0, subst: 0 };
+  for (const d of list) {
+    const o = occupancy(d), p = paxOcc(d);
+    g.n++; g.occ += o; if (o >= 0.75) g.hi++; if (d.ever_soldout_cars) g.sold++; if (d.ferry_substituted) g.subst++;
+    if (p !== null) { g.pax += p; g.paxN++; }
+  }
+  return { n: g.n, occ: g.n ? g.occ / g.n : null, hi: g.hi, sold: g.sold, subst: g.subst, pax: g.paxN ? g.pax / g.paxN : null };
+}
+function cancelStats(list) {
+  const c = list.filter(d => d.cancelled && d.cancel_kind === "aflysning");
+  return { n: c.length, short: c.filter(d => d.cancel_notice_hours !== null && d.cancel_notice_hours < 24).length };
+}
+const el = (tag, txt, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = txt; return e; };
+function table(id, head, rows) {
+  const thead = document.createElement("thead"), hr = document.createElement("tr");
+  head.forEach(h => hr.append(el("th", h))); thead.append(hr);
+  const tbody = document.createElement("tbody");
+  for (const r of rows) { const tr = document.createElement("tr"); if (r.cls) tr.className = r.cls;
+    r.cells.forEach(c => tr.append(el("td", c))); tbody.append(tr); }
+  $(id).replaceChildren(thead, tbody);
+}
+let DATA = null, PUNCT = null;
+function render() {
+  const sel = $("#island").value;
+  const mine = DATA.departures.filter(d => sel === "all" || d.route_id === Number(sel));
+  const deps = mine.filter(countable);
+  const all = depStats(deps), cx = cancelStats(mine);
+  const last = deps.length ? deps[deps.length - 1].depart : DATA.generated_utc;
+  $("#period").textContent = `Måleperiode: ${fmtD(DATA.first_snapshot)} – ${fmtD(DATA.generated_utc)} · ` +
+    `${nf(DATA.n_observations)} målinger · ${sel === "all" ? "alle tre ruter" : ISL.find(i => String(i.id) === sel).name}`;
+
+  const kpi = (lab, val, sub, bad) => { const k = el("div", "", "kpi");
+    k.append(el("div", lab, "lab"), el("div", val, "val" + (bad ? " bad" : "")), el("div", sub, "sub")); return k; };
+  $("#kpis").replaceChildren(
+    kpi("Sejlede afgange målt", nf(all.n), "åbne for booking, ikke aflyst"),
+    kpi("Bildæk booket", pct(all.occ), "gennemsnit ved afgang"),
+    kpi("Mindst 75 % fyldt", nf(all.hi), `${pct(all.n ? all.hi / all.n : null)} af afgangene`),
+    kpi("Udsolgt undervejs", nf(all.sold), `${pct(all.n ? all.sold / all.n : null)} af afgangene`, true),
+    kpi("Passagerpladser brugt", pct(all.pax), "gennemsnit ved afgang"),
+    kpi("Bookbare afgange fjernet", nf(cx.n), "forsvandt før afgangstid", true),
+    kpi("Heraf med kort varsel", nf(cx.short), "under 24 timer før afgang", true),
+    kpi("Afgange med færgebytte", nf(all.subst), "anden færge end rutens egen"));
+
+  /* måned for måned */
+  const months = [...new Set(mine.map(d => d.depart.slice(0, 7)))].sort()
+    .filter(m => m <= DATA.generated_utc.slice(0, 7));
+  const mrow = (label, list, src, cls) => { const s = depStats(list), c = cancelStats(src);
+    return { cls, cells: [label, nf(s.n), pct(s.occ), s.n ? `${nf(s.hi)} (${pct(s.hi / s.n)})` : "–",
+      s.n ? `${nf(s.sold)} (${pct(s.sold / s.n)})` : "–", pct(s.pax), nf(c.n), nf(c.short), nf(s.subst)] }; };
+  const mname = m => new Date(m + "-15").toLocaleDateString("da-DK", { month: "long", year: "numeric" });
+  table("#monthTable", ["Måned", "Sejlede afgange", "Bildæk booket (snit)", "Mindst 75 % fyldt", "Udsolgt undervejs",
+    "Passagerer (snit)", "Bookbare afgange fjernet", "Heraf under 24 t før", "Færgebytte"],
+    [...months.map(m => mrow(mname(m), deps.filter(d => d.depart.startsWith(m)), mine.filter(d => d.depart.startsWith(m)))),
+     mrow("I alt", deps, mine, "tot")]);
+
+  /* ydertid */
+  const LAB = { kernetid: "Hverdag · kernetid", ydertid: "Hverdag · ydertid", weekend: "Weekend" };
+  const orow = [];
+  for (const isl of ISL.filter(i => sel === "all" || String(i.id) === sel))
+    ["kernetid", "ydertid", "weekend"].forEach((cat, i) => {
+      const s = depStats(deps.filter(d => d.route_id === isl.id && slotCat(d) === cat));
+      orow.push({ cls: i === 0 ? "grp" : "", cells: [(i === 0 ? isl.name + " · " : "") + LAB[cat], nf(s.n), pct(s.occ),
+        s.n ? `${nf(s.hi)} (${pct(s.hi / s.n)})` : "–", s.n ? `${nf(s.sold)} (${pct(s.sold / s.n)})` : "–", pct(s.pax)] });
+    });
+  table("#offpeakTable", ["Ø og tidsrum", "Sejlede afgange", "Bildæk booket (snit)", "Mindst 75 % fyldt", "Udsolgt undervejs", "Passagerer (snit)"], orow);
+
+  /* punktlighed */
+  if (PUNCT && PUNCT.routes) {
+    table("#punctTable", ["Rute", "Planlagte afgange", "Bekræftet i AIS", "Median forsinkelse", "90 % sejler inden for", "Over 5 min forsinket"],
+      ISL.filter(i => sel === "all" || String(i.id) === sel).map(isl => { const r = PUNCT.routes[String(isl.id)] || {};
+        return { cells: ["Kragenæs–" + isl.name, nf(r.planned || 0), nf(r.confirmed || 0), dec(r.median_delay_min) + " min",
+          dec(r.p90_delay_min) + " min", r.confirmed ? `${nf(r.late_over_5min)} (${pct(r.late_over_5min / r.confirmed)})` : "–"] }; }));
+    const dc = PUNCT.days_covered || [];
+    $("#punctNote").textContent = dc.length ? `AIS-dage: ${dc[0]} til ${dc[dc.length - 1]}. En afgang, der ikke er bekræftet i AIS, er ikke nødvendigvis aflyst.` : "";
+  } else {
+    $("#punctTable").replaceChildren(); $("#punctNote").textContent = "Punktlighedsdata kunne ikke indlæses.";
+  }
+}
+$("#printBtn").onclick = () => print();
+$("#island").onchange = render;
+Promise.all([
+  fetch("data.json").then(r => r.json()),
+  fetch("punctuality.json").then(r => r.ok ? r.json() : null).catch(() => null),
+]).then(([d, p]) => { DATA = d; PUNCT = p; render(); })
+  .catch(e => { console.error(e); $("#period").textContent = "Kunne ikke indlæse data.json"; });
+</script>
+</body>
+</html>
