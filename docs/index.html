@@ -263,6 +263,16 @@
   #tooltip .lk { display: inline-block; width: 12px; height: 2px; margin-right: 5px; vertical-align: middle; }
 
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.stat td, table.stat th { white-space: nowrap; }
+  table.stat td.num, table.stat th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  table.stat tr.grp td { border-top: 2px solid var(--axis); }
+  .minibar { display: inline-block; width: 64px; height: 8px; border-radius: 4px; background: var(--grid);
+    vertical-align: middle; margin-right: 8px; overflow: hidden; }
+  .minibar i { display: block; height: 100%; border-radius: 4px; }
+  .dep-row .typ { font-size: 10.5px; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .board .dep-row .tm { min-width: 50px; }
+  .board .dep-row .dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .dep-row .typ.hot { color: var(--critical); font-weight: 600; }
   th { text-align: left; color: var(--text-secondary); font-weight: 500; border-bottom: 1px solid var(--grid); padding: 6px 8px; white-space: nowrap; }
   td { border-bottom: 1px solid var(--grid); padding: 6px 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   tbody tr:hover td { background: color-mix(in srgb, var(--text-primary) 4%, transparent); }
@@ -331,8 +341,9 @@
 <div class="wrap">
   <div class="topbar">
     <h1>FÆRGEDATA · SMÅLANDSFARVANDET</h1>
-    <span class="ver" title="Dashboardversion">v4.18</span>
-    <a href="historik.html" style="font-size:12px;align-self:center">HISTORIK →</a>
+    <span class="ver" title="Dashboardversion">v4.19</span>
+    <a href="overblik.html" style="font-size:12px;align-self:center">OVERBLIK</a>
+    <a href="historik.html" style="font-size:12px;align-self:center">HISTORIK</a>
     <span class="live" id="meta">Indlæser …</span>
     <span class="live nextscrape" id="nextScrape" style="flex:0 0 auto"></span>
     <button id="themeToggle" aria-label="Skift mellem lyst og mørkt tema">◐ Tema</button>
@@ -391,7 +402,7 @@
   </div>
   <div class="panel">
     <h2>AFGANGSTAVLE · dagens afgange</h2>
-    <p class="desc">Alle resterende afgange i dag pr. færge, begge retninger (morgendagens vises, når dagen er ved at være slut). Tag = andel af de bookbare enheder, der er reserveret (hvid = ledigt · rød = presset · FULD = udsolgt).</p>
+    <p class="desc">Alle resterende afgange i dag pr. færge, begge retninger (morgendagens vises, når dagen er ved at være slut). Tag = andel af de bookbare enheder, der er reserveret (hvid = ledigt · rød = presset · FULD = udsolgt). "Plejer" = bildækkets typiske belægning på samme ugedag og klokkeslæt de seneste 8 uger; "fuld 1/4" = udsolgt 1 ud af 4 gange (rød, når det sker mindst hver fjerde gang).</p>
     <div class="board" id="board"></div>
   </div>
   <details class="panel routemap" id="routeMapPanel" open>
@@ -495,6 +506,17 @@
       <p class="desc">Gennemsnitlig bilbelægning pr. ugedag og tidsbånd. Hvid = ledigt · jo mørkere rød, jo mere booket. (Baseret på både sejlede og bookede kommende afgange.)</p>
       <div id="fingerprint"></div>
     </div>
+  </div>
+
+  <div class="sectionlab">YDERTIDSPUNKTER</div>
+  <div class="panel">
+    <h2>YDERTID &amp; WEEKEND · afgangene der er i spil</h2>
+    <p class="desc">Kommunens strategi peger på "ydertidspunkter med lav belægning og weekend". Her er de sejlede afgange
+    delt i hverdage i kernetid (kl. 07–18), hverdage i ydertid (før kl. 07 og fra kl. 18) og weekend — med både bildæk
+    og passagerer. Gennemsnit fortæller ikke alt: kolonnerne "mindst 75 % fyldt" og "udsolgt" viser, hvor ofte
+    netop disse afgange alligevel er pressede. Følger ø- og periodefilteret.</p>
+    <div style="overflow-x:auto"><table id="offpeakTable" class="stat"></table></div>
+    <p class="desc" id="offpeakNote" style="margin-top:10px"></p>
   </div>
 
   <div class="sectionlab">DATA</div>
@@ -654,6 +676,35 @@ function inRange(d) {
   return new Date(d.depart) >= new Date(Date.now() - range * 864e5);
 }
 const live = d => !d.cancelled;
+/* Sejlede, ikke-aflyste afgange der har været åbne for booking — grundlaget for statistik. */
+const countable = d => d.sailed && !d.cancelled && d.cancel_kind !== "replaced" && !d.never_open && d.car_capacity_est;
+const paxOcc = d => d.max_pax ? Math.max(0, Math.min(1, 1 - d.final_avail_pax / d.max_pax)) : null;
+function slotCat(d) {
+  const wd = new Date(d.depart).getDay(), h = Number(d.depart.slice(11, 13));
+  return (wd === 0 || wd === 6) ? "weekend" : (h < 7 || h >= 18) ? "ydertid" : "kernetid";
+}
+function depStats(list) {
+  const g = { n: 0, occ: 0, hi: 0, sold: 0, pax: 0, paxN: 0 };
+  for (const d of list) {
+    const o = occupancy(d), p = paxOcc(d);
+    g.n++; g.occ += o; if (o >= 0.75) g.hi++; if (d.ever_soldout_cars) g.sold++;
+    if (p !== null) { g.pax += p; g.paxN++; }
+  }
+  return { n: g.n, occ: g.n ? g.occ / g.n : null, hi: g.hi, sold: g.sold, pax: g.paxN ? g.pax / g.paxN : null };
+}
+/* "Plejer": samme overfart, ugedag og klokkeslæt de seneste 8 uger. */
+const slotKey = d => d.crossing + "|" + new Date(d.depart).getDay() + "|" + d.depart.slice(11, 16);
+function slotHistory() {
+  if (slotHistory._for === DATA) return slotHistory._m;
+  const cut = Date.now() - 56 * 864e5, m = new Map();
+  for (const d of DATA.departures) {
+    if (!countable(d) || new Date(d.depart) < cut) continue;
+    const k = slotKey(d); let g = m.get(k);
+    if (!g) m.set(k, g = { n: 0, occ: 0, sold: 0, pax: 0 });
+    g.n++; g.occ += occupancy(d); g.sold += d.ever_soldout_cars ? 1 : 0; g.pax += paxOcc(d) || 0;
+  }
+  slotHistory._for = DATA; return slotHistory._m = m;
+}
 const byIsland = id => DATA.departures.filter(d => d.route_id === id && live(d));
 const visible = () => DATA.departures.filter(d =>
   (selIsland === "all" || d.route_id === Number(selIsland)) && inRange(d) && live(d));
@@ -810,9 +861,19 @@ function renderBoard() {
         tag.style.color = si >= 3 ? "#fff" : "#2b120a";
         if (si <= 1) tag.style.boxShadow = "inset 0 0 0 1px " + cssVar("--grid");
       }
+      const hist = slotHistory().get(slotKey(d));
+      if (hist && hist.n >= 3) {
+        const ty = document.createElement("span"); ty.className = "typ";
+        const risk = hist.sold / hist.n;
+        ty.textContent = `plejer ${Math.round(hist.occ / hist.n * 100)} %` + (hist.sold ? ` · fuld ${hist.sold}/${hist.n}` : "");
+        if (risk >= 0.25 && !d.soldout_cars) ty.classList.add("hot");
+        ty.title = `Samme afgang (ugedag og klokkeslæt) de seneste 8 uger: ${hist.n} sejladser, bildæk i snit ` +
+          `${Math.round(hist.occ / hist.n * 100)} % booket, udsolgt ${hist.sold} gange, passagerer i snit ${Math.round(hist.pax / hist.n * 100)} %.`;
+        row.append(ty);
+      }
       row.append(tag);
       const fr = document.createElement("span"); fr.className = "free";
-      fr.title = "Ledige bilpladser";
+      fr.title = `Ledige bilpladser · ${d.final_avail_pax} af ${d.max_pax} passagerpladser ledige`;
       fr.textContent = d.soldout_cars ? "0" : String(d.final_avail_cars);
       row.append(fr);
       rowsWrap.append(row);
@@ -1697,6 +1758,45 @@ function renderTable() {
   }
   tbl.replaceChildren(thead, tbody);
 }
+/* ---------- ydertid & weekend ---------- */
+const CAT_LABEL = { kernetid: "Hverdag · kernetid 07–18", ydertid: "Hverdag · ydertid", weekend: "Weekend" };
+function renderOffpeak() {
+  const tbl = $("#offpeakTable");
+  const deps = visible().filter(countable);
+  const mk = (tag, txt, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = txt; return e; };
+  const thead = document.createElement("thead"), hr = document.createElement("tr");
+  [["Ø", ""], ["Tidsrum", ""], ["Afgange", "num"], ["Bildæk booket (snit)", ""], ["Mindst 75 % fyldt", "num"],
+   ["Udsolgt undervejs", "num"], ["Passagerer (snit)", "num"]].forEach(([h, c]) => hr.append(mk("th", h, c)));
+  thead.append(hr);
+  const tbody = document.createElement("tbody");
+  let offN = 0, offSold = 0, offHi = 0;
+  for (const isl of activeIslands()) {
+    const mine = deps.filter(d => d.route_id === isl.id);
+    ["kernetid", "ydertid", "weekend"].forEach((cat, i) => {
+      const st = depStats(mine.filter(d => slotCat(d) === cat));
+      if (cat !== "kernetid") { offN += st.n; offSold += st.sold; offHi += st.hi; }
+      const tr = document.createElement("tr"); if (i === 0) tr.className = "grp";
+      const name = mk("td", i === 0 ? isl.name : ""); name.style.fontWeight = "700"; name.style.color = iColor(isl);
+      tr.append(name, mk("td", CAT_LABEL[cat]), mk("td", st.n.toLocaleString("da-DK"), "num"));
+      const occ = document.createElement("td");
+      if (st.n) {
+        const bar = document.createElement("span"); bar.className = "minibar";
+        const fill = document.createElement("i"); fill.style.width = Math.round(st.occ * 100) + "%"; fill.style.background = iColor(isl);
+        bar.append(fill); occ.append(bar, document.createTextNode(pct(st.occ)));
+      } else occ.textContent = "–";
+      tr.append(occ,
+        mk("td", st.n ? `${st.hi} (${pct(st.hi / st.n)})` : "–", "num"),
+        mk("td", st.n ? `${st.sold} (${pct(st.sold / st.n)})` : "–", "num"),
+        mk("td", st.pax === null ? "–" : pct(st.pax), "num"));
+      tbody.append(tr);
+    });
+  }
+  tbl.replaceChildren(thead, tbody);
+  $("#offpeakNote").textContent = offN
+    ? `I ydertid og weekend sejlede ${offN.toLocaleString("da-DK")} afgange i den valgte periode. ${offHi.toLocaleString("da-DK")} af dem var mindst 75 % fyldt på bildækket, ` +
+      `og ${offSold.toLocaleString("da-DK")} var udsolgt på et tidspunkt før afgang. Belægning er sidste måling før afgang og derfor et forsigtigt skøn.`
+    : "Ingen sejlede afgange i den valgte periode.";
+}
 function renderTop() {
   _ferrySig = DATA ? ferrySignature() : "";
   renderServiceBanner(); renderIslands(); renderRouteMap(); renderBoard(); renderFerries();
@@ -1705,7 +1805,7 @@ function renderRest() {
   renderForward(); renderPunctuality();
   renderAlerts(); renderCancels(); renderSupply(); renderHeat(); renderAggCurve();
   renderCurvePanel(); renderLead(); renderSlot(); renderHistory();
-  renderFingerprint(); renderTable();
+  renderFingerprint(); renderOffpeak(); renderTable();
 }
 function render() { renderTop(); renderRest(); }
 
