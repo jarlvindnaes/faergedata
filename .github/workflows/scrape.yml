@@ -1,6 +1,12 @@
 name: Færgedata snapshot
 
 on:
+  # GitHub udskyder/dropper ofte planlagte kørsler (i december kun ~1,7 kørsler
+  # i døgnet). Den reelle takt kommer derfor fra en ekstern scheduler
+  # (cron-job.org), der hver 2. time sender et repository_dispatch med
+  # event_type "tick". GitHub-cron'en bliver stående som reserve.
+  repository_dispatch:
+    types: [tick]
   schedule:
     - cron: "7 */2 * * *"
   workflow_dispatch: {}

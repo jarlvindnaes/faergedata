@@ -4,7 +4,8 @@ Henter AIS-spor for Lolland Færgefarts tre færger fra det åbne danske
 AIS-arkiv (Beredskabsstyrelsen/Søfartsstyrelsen, http://aisdata.ais.dk/ —
 S3-bucket med dagsfiler; ældre år ligger i årsmapper).
 
-Brug:  python scraper/fetch_ais.py [YYYY-MM-DD]   (standard: i går, UTC)
+Brug:  python scraper/fetch_ais.py [YYYY-MM-DD]   (standard: alle manglende dage
+       inden for BACKFILL_DAYS; arkivet udgiver dag D ca. kl. 00:17 UTC på dag D+3)
 
 Skriver data/ais/ais-YYYY-MM-DD.csv med kolonnerne
   ts_utc,mmsi,lat,lon,sog,nav  — nedsamplet til én position pr. 30 s pr. skib.

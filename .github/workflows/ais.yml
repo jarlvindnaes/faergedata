@@ -1,8 +1,14 @@
 name: AIS punktlighed
 
 on:
+  # Kører også på den eksterne "tick" (hver 2. time, se scrape.yml). Arkivet
+  # udgiver dag D omkring kl. 00:17 UTC på dag D+3; scriptet henter kun dage,
+  # der mangler, så en kørsel uden nye filer tager under et minut og
+  # committer intet.
+  repository_dispatch:
+    types: [tick]
   schedule:
-    - cron: "40 3 * * *"   # dagligt kl. 03:40 UTC — behandler gårsdagens AIS-fil
+    - cron: "40 3 * * *"   # reserve: dagligt kl. 03:40 UTC — henter manglende AIS-dage
   workflow_dispatch:
     inputs:
       date:
@@ -28,9 +34,19 @@ jobs:
           python-version: "3.12"
 
       - name: Hent AIS-spor (Søfartsstyrelsen)
-        run: python scraper/fetch_ais.py ${{ inputs.date }}
+        id: fetch
+        run: |
+          python scraper/fetch_ais.py ${{ inputs.date }}
+          if [ -n "$(git status --porcelain data/ais)" ]; then
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Byg punktlighedsdata
+        # kun når der er kommet nye AIS-dage (eller ved manuel kørsel) — ellers
+        # ville generated_utc give en tom commit hver 2. time
+        if: steps.fetch.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
         run: python scraper/build_punctuality.py
 
       - name: Commit og push
